@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
   <title>Roland OCTAPAD SPD-30 — Virtual Patch Editor & Tester</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -680,8 +681,8 @@
     SFX: ['001: Laser Zap', '002: Noise Hit', '003: Sub Drop']
   };
 
-  // Populated when user loads a ZIP file
-  const zipSoundEntries = {}; // { group: [{ name, file }] }
+  // Populated automatically from ./samples/manifest.json or when user loads a ZIP file
+  const zipSoundEntries = {}; // { group: [{ name, file?, url? }] }
   const decodedBuffers = {};  // { "GRP::name": AudioBuffer }
 
   const DEFAULT_PARAMS = {
@@ -867,7 +868,9 @@
     const match = entries.find(e => e.name === soundName);
     if (!match) return null;
     try {
-      const arr = await match.file.async('arraybuffer');
+      const arr = match.url
+        ? await (await fetch(match.url)).arrayBuffer()
+        : await match.file.async('arraybuffer');
       const buf = await audioCtx.decodeAudioData(arr);
       decodedBuffers[key] = buf;
       return buf;
@@ -1486,8 +1489,41 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 5. ZIP SOUND BANK LOADER (JSZip)
+  // 5. MANIFEST AUTO-LOADER & ZIP SOUND BANK LOADER (JSZip)
   // ---------------------------------------------------------------------------
+  async function loadManifestSamples() {
+    try {
+      const res = await fetch('./samples/manifest.json', { cache: 'no-cache' });
+      if (!res.ok) return;
+      const paths = await res.json();
+      if (!Array.isArray(paths) || paths.length === 0) return;
+
+      GROUPS.forEach(g => { zipSoundEntries[g] = []; });
+      let count = 0;
+
+      for (const relPath of paths) {
+        if (typeof relPath !== 'string' || !relPath.toLowerCase().endsWith('.wav')) continue;
+        const parts = relPath.split('/');
+        const folder = parts.find(p => GROUPS.includes(p.toUpperCase()));
+        if (!folder) continue;
+        const grp = folder.toUpperCase();
+        const name = parts[parts.length - 1].replace(/\.wav$/i, '');
+        const encodedUrl = './samples/' + parts.map(encodeURIComponent).join('/');
+        zipSoundEntries[grp].push({ name, url: encodedUrl });
+        count++;
+      }
+
+      if (count > 0) {
+        document.getElementById('zipBtnLabel').textContent = `Loaded (${count} WAVs)`;
+        document.getElementById('soundBankStatus').innerHTML =
+          `<i class="fa-solid fa-check-circle mr-1 text-emerald-400"></i>${count} WAV samples loaded`;
+        renderAll();
+      }
+    } catch (_) {
+      // Keep built-in synth fallback if offline or manifest missing
+    }
+  }
+
   document.getElementById('zipFileInput').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -1633,8 +1669,9 @@
     reader.readAsText(f);
   });
 
-  // Initial Render
+  // Initial Render + Manifest Auto-Load
   renderAll();
+  loadManifestSamples();
 })();
 </script>
 </body>
