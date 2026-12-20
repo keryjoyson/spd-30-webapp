@@ -1,0 +1,1641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roland OCTAPAD SPD-30 — Virtual Patch Editor & Tester</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --spd-bg: #121316;
+      --spd-chassis: #1d1f24;
+      --spd-chassis-edge: #2c2f36;
+      --spd-pad: #262930;
+      --spd-pad-border: #111214;
+      --spd-lcd-bg: #9cb398;
+      --spd-lcd-ink: #1a2618;
+      --spd-led-cyan: #22d3ee;
+      --spd-led-amber: #f59e0b;
+      --spd-led-red: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top center, #1e222a 0%, #0d0e11 100%);
+      color: #e5e7eb;
+      min-height: 100vh;
+    }
+
+    .font-mono-lcd {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Authentic Roland Chassis */
+    .spd-chassis {
+      background: linear-gradient(160deg, #25282f 0%, #17191d 60%, #111215 100%);
+      border: 2px solid #353942;
+      box-shadow:
+        0 25px 60px rgba(0, 0, 0, 0.75),
+        inset 0 2px 1px rgba(255, 255, 255, 0.08),
+        inset 0 -3px 8px rgba(0, 0, 0, 0.7);
+    }
+
+    /* Rubberized Velocity Pad */
+    .spd-pad {
+      background:
+        radial-gradient(circle at 50% 45%, #2f333b 0%, #22252b 75%, #1b1d22 100%);
+      border: 2px solid #0e0f12;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        inset 0 -6px 14px rgba(0, 0, 0, 0.55),
+        0 6px 12px rgba(0, 0, 0, 0.5);
+      transition: transform 0.05s ease, box-shadow 0.05s ease;
+      touch-action: manipulation;
+      user-select: none;
+      position: relative;
+      overflow: hidden;
+    }
+    .spd-pad:active, .spd-pad.hit {
+      transform: scale(0.975) translateY(2px);
+      box-shadow:
+        inset 0 2px 12px rgba(0, 0, 0, 0.8),
+        0 2px 4px rgba(0, 0, 0, 0.6);
+    }
+    .spd-pad.selected {
+      outline: 2px solid rgba(34, 211, 238, 0.85);
+      outline-offset: 2px;
+    }
+
+    /* LED Pad Status Illumination Strips */
+    .led-strip {
+      height: 5px;
+      border-radius: 999px;
+      background: #141619;
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.9);
+      transition: background 0.04s ease, box-shadow 0.04s ease;
+    }
+    .spd-pad.hit .led-strip {
+      background: #38bdf8;
+      box-shadow: 0 0 10px #38bdf8, 0 0 20px #0ea5e9;
+    }
+    .spd-pad.hit-hard .led-strip {
+      background: #f87171;
+      box-shadow: 0 0 12px #ef4444, 0 0 24px #dc2626;
+    }
+    .spd-pad.selected .led-strip {
+      background: #22d3ee66;
+    }
+
+    /* Backlit Monochrome LCD */
+    .spd-lcd {
+      background: linear-gradient(180deg, #a6bfa2 0%, #92ab8e 100%);
+      color: var(--spd-lcd-ink);
+      border: 4px solid #0c0d10;
+      box-shadow:
+        inset 0 3px 10px rgba(0, 0, 0, 0.35),
+        inset 0 0 25px rgba(173, 216, 165, 0.25),
+        0 2px 6px rgba(0,0,0,0.6);
+      font-family: 'JetBrains Mono', monospace;
+      position: relative;
+    }
+    .spd-lcd::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: linear-gradient(rgba(0,0,0,0.03) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(0,0,0,0.03) 1px, transparent 1px);
+      background-size: 3px 3px;
+      pointer-events: none;
+    }
+
+    /* Hardware Buttons */
+    .hw-btn {
+      background: linear-gradient(180deg, #3a3f4a 0%, #24272f 100%);
+      border: 1px solid #121316;
+      box-shadow: 0 3px 0 #111317, inset 0 1px 0 rgba(255,255,255,0.15);
+      transition: transform 0.06s ease, box-shadow 0.06s ease;
+    }
+    .hw-btn:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 #111317;
+    }
+    .hw-btn.active {
+      background: linear-gradient(180deg, #0ea5e9 0%, #0369a1 100%);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(14,165,233,0.45), 0 2px 0 #0c4a6e;
+    }
+
+    /* Rotary Knob Visual */
+    .hw-knob {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 35% 30%, #4b505d 0%, #1d2026 70%, #0e1013 100%);
+      border: 2px solid #090a0c;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.7), inset 0 1px 1px rgba(255,255,255,0.2);
+      position: relative;
+      cursor: ns-resize;
+    }
+    .hw-knob-indicator {
+      position: absolute;
+      top: 5px;
+      left: 50%;
+      width: 3px;
+      height: 11px;
+      margin-left: -1.5px;
+      background: #e5e7eb;
+      border-radius: 2px;
+      transform-origin: center 17px;
+    }
+
+    /* Custom Range Sliders */
+    input[type="range"] {
+      accent-color: #22d3ee;
+    }
+
+    /* Print styles for Hardware Patch Sheet */
+    @media print {
+      body { background: #fff !important; color: #000 !important; }
+      .no-print { display: none !important; }
+      #patchSheetModal { position: static !important; background: #fff !important; padding: 0 !important; }
+      #patchSheetContent { max-height: none !important; box-shadow: none !important; border: none !important; background: #fff !important; color: #000 !important; }
+    }
+  </style>
+</head>
+<body class="p-3 sm:p-5">
+
+  <!-- Top Utility Header -->
+  <header class="no-print max-w-[1440px] mx-auto mb-4 flex flex-wrap items-center justify-between gap-3 bg-[#17191f]/90 border border-slate-700/60 rounded-xl px-4 py-3 shadow-lg">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-700 flex items-center justify-center shadow">
+        <i class="fa-solid fa-drum text-white text-lg"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white">Roland OCTAPAD SPD-30</h1>
+          <span class="text-[10px] font-bold uppercase tracking-wider bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 px-2 py-0.5 rounded-full">Virtual Patch Editor</span>
+        </div>
+        <p class="text-xs text-slate-400">Create, audition, layer &amp; document patches before programming your hardware unit.</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- ZIP Sound Bank Loader -->
+      <label class="cursor-pointer inline-flex items-center gap-2 bg-gradient-to-r from-cyan-600 to-sky-600 hover:from-cyan-500 hover:to-sky-500 text-white text-xs font-semibold px-3 py-2 rounded-lg shadow transition">
+        <i class="fa-solid fa-file-zipper"></i>
+        <span id="zipBtnLabel">Load SPD-30 Sounds (.ZIP)</span>
+        <input id="zipFileInput" type="file" accept=".zip" class="hidden" />
+      </label>
+
+      <!-- Web MIDI Connect -->
+      <button id="midiBtn" class="inline-flex items-center gap-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-semibold px-3 py-2 rounded-lg transition">
+        <i class="fa-solid fa-plug text-emerald-400"></i>
+        <span id="midiStatusText">Connect MIDI</span>
+      </button>
+
+      <!-- Hardware Patch Sheet -->
+      <button id="openPatchSheetBtn" class="inline-flex items-center gap-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold px-3 py-2 rounded-lg shadow transition">
+        <i class="fa-solid fa-table-list"></i>
+        Hardware Patch Sheet
+      </button>
+
+      <!-- Export / Import JSON -->
+      <button id="exportJsonBtn" title="Export Kits as JSON" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs px-2.5 py-2 rounded-lg transition">
+        <i class="fa-solid fa-download"></i>
+      </button>
+      <label title="Import Kits JSON" class="cursor-pointer bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs px-2.5 py-2 rounded-lg transition">
+        <i class="fa-solid fa-upload"></i>
+        <input id="importJsonInput" type="file" accept=".json" class="hidden" />
+      </label>
+    </div>
+  </header>
+
+  <!-- Status Toast -->
+  <div id="toast" class="no-print fixed bottom-5 right-5 z-50 hidden bg-slate-900 border border-cyan-500/60 text-cyan-200 text-xs font-medium px-4 py-2.5 rounded-lg shadow-xl"></div>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="no-print max-w-[1440px] mx-auto space-y-5">
+
+    <!-- 1. AUTHENTIC SPD-30 HARDWARE CHASSIS -->
+    <section class="spd-chassis rounded-2xl p-4 sm:p-6">
+      <div class="flex flex-col lg:flex-row gap-6">
+
+        <!-- LEFT: 2x4 Velocity-Sensitive Rubber Pads -->
+        <div class="flex-1">
+          <div class="flex items-center justify-between mb-3 px-1">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-black tracking-[0.25em] text-slate-300 uppercase">OCTAPAD</span>
+              <span class="text-xs font-bold text-cyan-400 tracking-widest">SPD-30</span>
+            </div>
+            <div class="flex items-center gap-3 text-[11px] text-slate-400">
+              <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-200">Q W E R</kbd> Pads 1–4</span>
+              <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-200">A S D F</kbd> Pads 5–8</span>
+              <span class="hidden sm:inline text-cyan-400/90"><i class="fa-solid fa-arrows-up-down mr-1"></i>Click lower = harder</span>
+            </div>
+          </div>
+
+          <div id="padGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+            <!-- Rendered by JS: Pads 1–4 top row, Pads 5–8 bottom row -->
+          </div>
+        </div>
+
+        <!-- RIGHT: Control Panel & Backlit Monochrome LCD -->
+        <div class="w-full lg:w-[340px] shrink-0 bg-[#15171b] border border-slate-700/80 rounded-xl p-4 flex flex-col justify-between gap-4 shadow-inner">
+
+          <!-- Top Volume Knobs & Transport -->
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-4">
+              <div class="flex flex-col items-center">
+                <div class="hw-knob" id="masterVolKnob" title="Drag up/down to adjust Master Volume">
+                  <div class="hw-knob-indicator" style="transform: rotate(90deg);"></div>
+                </div>
+                <span class="text-[10px] font-bold text-slate-400 mt-1 uppercase tracking-wider">Master</span>
+              </div>
+              <div class="flex flex-col items-center">
+                <div class="hw-knob" id="phonesVolKnob" title="Drag up/down to adjust Phones Volume">
+                  <div class="hw-knob-indicator" style="transform: rotate(60deg);"></div>
+                </div>
+                <span class="text-[10px] font-bold text-slate-400 mt-1 uppercase tracking-wider">Phones</span>
+              </div>
+            </div>
+
+            <!-- Phrase Loop / Metronome Indicator -->
+            <div class="flex flex-col items-end gap-1.5">
+              <div class="flex items-center gap-2">
+                <span id="metroLed" class="w-2.5 h-2.5 rounded-full bg-slate-700 border border-slate-900"></span>
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Loop / Click</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button id="metroToggleBtn" class="hw-btn text-[10px] font-bold px-2.5 py-1.5 rounded text-slate-200">
+                  <i class="fa-solid fa-play mr-1"></i>CLICK
+                </button>
+                <button id="demoPatternBtn" class="hw-btn text-[10px] font-bold px-2.5 py-1.5 rounded text-slate-200">
+                  <i class="fa-solid fa-wave-square mr-1"></i>TEST
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 160x160 Style Backlit LCD Screen -->
+          <div class="spd-lcd rounded-lg p-3 h-[180px] flex flex-col justify-between text-[11px] leading-tight select-none">
+            <div class="flex items-start justify-between border-b border-[#1a2618]/30 pb-1.5">
+              <div>
+                <div class="text-[10px] font-bold opacity-75">KIT</div>
+                <div class="flex items-baseline gap-1.5">
+                  <span id="lcdKitNum" class="text-2xl font-black tracking-tighter">01</span>
+                  <span id="lcdKitName" class="text-sm font-bold truncate max-w-[140px]">Acoustic Rock</span>
+                </div>
+              </div>
+              <div class="text-right font-bold">
+                <div id="lcdTempo" class="text-xs">♩=120</div>
+                <div id="lcdFx" class="text-[10px] opacity-80">FX: ON</div>
+                <div id="lcdAmb" class="text-[10px] opacity-80">AMB: RM</div>
+              </div>
+            </div>
+
+            <!-- Mini 2x4 Pad Map -->
+            <div id="lcdPadMap" class="grid grid-cols-4 gap-1 my-1 flex-1">
+              <!-- Populated by JS -->
+            </div>
+
+            <!-- LCD Bottom Soft-Key Labels -->
+            <div class="flex items-center justify-between border-t border-[#1a2618]/30 pt-1 text-[10px] font-bold">
+              <span>[INST]</span>
+              <span>[EDIT]</span>
+              <span>[MULTI]</span>
+            </div>
+          </div>
+
+          <!-- 3 Function Knobs -->
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="flex flex-col items-center">
+              <div class="hw-knob w-9 h-9" id="fnKnob1"><div class="hw-knob-indicator" style="top:3px;height:8px;transform-origin:center 15px;"></div></div>
+              <span class="text-[9px] font-bold text-slate-400 mt-1">KNOB 1</span>
+            </div>
+            <div class="flex flex-col items-center">
+              <div class="hw-knob w-9 h-9" id="fnKnob2"><div class="hw-knob-indicator" style="top:3px;height:8px;transform-origin:center 15px;"></div></div>
+              <span class="text-[9px] font-bold text-slate-400 mt-1">KNOB 2</span>
+            </div>
+            <div class="flex flex-col items-center">
+              <div class="hw-knob w-9 h-9" id="fnKnob3"><div class="hw-knob-indicator" style="top:3px;height:8px;transform-origin:center 15px;"></div></div>
+              <span class="text-[9px] font-bold text-slate-400 mt-1">KNOB 3</span>
+            </div>
+          </div>
+
+          <!-- 3 Function Buttons & Navigation -->
+          <div class="space-y-2">
+            <div class="grid grid-cols-3 gap-2">
+              <button data-tab="inst" class="hw-fn-btn hw-btn active text-[10px] font-bold py-1.5 rounded text-slate-200">1 • INST</button>
+              <button data-tab="edit" class="hw-fn-btn hw-btn text-[10px] font-bold py-1.5 rounded text-slate-200">2 • EDIT</button>
+              <button data-tab="multi" class="hw-fn-btn hw-btn text-[10px] font-bold py-1.5 rounded text-slate-200">3 • MULTI</button>
+            </div>
+            <div class="grid grid-cols-5 gap-1.5">
+              <button data-tab="kit" class="hw-fn-btn hw-btn text-[9px] font-bold py-1.5 rounded text-slate-200">KIT</button>
+              <button data-tab="fx" class="hw-fn-btn hw-btn text-[9px] font-bold py-1.5 rounded text-slate-200">MENU/FX</button>
+              <button id="prevKitBtn" class="hw-btn text-[10px] font-bold py-1.5 rounded text-slate-200"><i class="fa-solid fa-chevron-left"></i></button>
+              <button id="nextKitBtn" class="hw-btn text-[10px] font-bold py-1.5 rounded text-slate-200"><i class="fa-solid fa-chevron-right"></i></button>
+              <button id="quickResetBtn" title="Reset Selected Pad to Default" class="hw-btn text-[9px] font-bold py-1.5 rounded text-amber-300">QUICK</button>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. FULL PATCH / KIT EDITOR PANELS -->
+    <section class="bg-[#181b21] border border-slate-700/70 rounded-2xl shadow-xl overflow-hidden">
+      <!-- Editor Tabs -->
+      <div class="flex flex-wrap items-center justify-between border-b border-slate-700/80 bg-[#13151a] px-4 py-2 gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button data-tab="kit" class="editor-tab px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800 transition">KIT Setup</button>
+          <button data-tab="inst" class="editor-tab px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 text-white transition">INST — Layering</button>
+          <button data-tab="edit" class="editor-tab px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800 transition">INST — Sound Edit</button>
+          <button data-tab="multi" class="editor-tab px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800 transition">MULTI EDIT (Matrix)</button>
+          <button data-tab="fx" class="editor-tab px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800 transition">AMBIENCE &amp; FX</button>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          <span class="text-slate-400">Selected Pad:</span>
+          <span id="selectedPadBadge" class="font-bold text-cyan-300 bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 rounded-md">PAD 1</span>
+          <span id="soundBankStatus" class="text-[11px] text-amber-300"><i class="fa-solid fa-wave-square mr-1"></i>Built-in Synth Active</span>
+        </div>
+      </div>
+
+      <!-- TAB: KIT -->
+      <div id="tab-kit" class="tab-panel hidden p-5 space-y-5">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div class="bg-[#121419] border border-slate-700/60 rounded-xl p-4 space-y-3">
+            <label class="block text-xs font-semibold text-slate-400 uppercase">Kit Selection (01–50)</label>
+            <select id="kitSelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"></select>
+            <label class="block text-xs font-semibold text-slate-400 uppercase pt-2">Kit Name</label>
+            <input id="kitNameInput" type="text" maxlength="16" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" />
+          </div>
+
+          <div class="bg-[#121419] border border-slate-700/60 rounded-xl p-4 space-y-4">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-400 uppercase font-semibold">Kit Volume</span>
+                <span id="kitVolVal" class="font-mono text-cyan-300">100</span>
+              </div>
+              <input id="kitVolSlider" type="range" min="0" max="100" value="100" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-400 uppercase font-semibold">Kit Tempo (BPM)</span>
+                <span id="kitTempoVal" class="font-mono text-cyan-300">120</span>
+              </div>
+              <input id="kitTempoSlider" type="range" min="40" max="260" value="120" class="w-full" />
+            </div>
+          </div>
+
+          <div class="bg-[#121419] border border-slate-700/60 rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div class="text-xs font-semibold text-slate-400 uppercase">Kit &amp; Pad Utilities</div>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="copyKitBtn" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold py-2 rounded-lg"><i class="fa-regular fa-copy mr-1"></i>Copy Kit</button>
+              <button id="pasteKitBtn" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold py-2 rounded-lg"><i class="fa-regular fa-paste mr-1"></i>Paste Kit</button>
+            </div>
+            <div class="flex items-center gap-2 pt-1">
+              <select id="exchangeTargetPad" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs text-white">
+                <option value="0">Swap w/ Pad 1</option>
+                <option value="1">Swap w/ Pad 2</option>
+                <option value="2">Swap w/ Pad 3</option>
+                <option value="3">Swap w/ Pad 4</option>
+                <option value="4">Swap w/ Pad 5</option>
+                <option value="5">Swap w/ Pad 6</option>
+                <option value="6">Swap w/ Pad 7</option>
+                <option value="7">Swap w/ Pad 8</option>
+              </select>
+              <button id="exchangePadBtn" class="bg-cyan-700 hover:bg-cyan-600 text-white text-xs font-semibold px-3 py-2 rounded-lg">Exchange</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: INST - LAYERING -->
+      <div id="tab-inst" class="tab-panel p-5 space-y-5">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <!-- Inst A Selector -->
+          <div class="bg-[#121419] border border-cyan-500/30 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wider text-cyan-400">INST A (Primary)</span>
+              <button id="previewInstABtn" class="text-[11px] bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 px-2.5 py-1 rounded-md"><i class="fa-solid fa-play mr-1"></i>Audition</button>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-1">Group</label>
+              <select id="instAGroup" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"></select>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-1">Instrument</label>
+              <select id="instASound" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"></select>
+            </div>
+          </div>
+
+          <!-- Inst B Selector -->
+          <div class="bg-[#121419] border border-amber-500/30 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wider text-amber-400">INST B (Layer)</span>
+              <button id="previewInstBBtn" class="text-[11px] bg-amber-600/25 hover:bg-amber-600/40 text-amber-200 px-2.5 py-1 rounded-md"><i class="fa-solid fa-play mr-1"></i>Audition</button>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-1">Group</label>
+              <select id="instBGroup" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"></select>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-1">Instrument</label>
+              <select id="instBSound" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"></select>
+            </div>
+          </div>
+
+          <!-- Layer Type, Point, Mute Group & Visual Curve -->
+          <div class="bg-[#121419] border border-slate-700/60 rounded-xl p-4 space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="text-[11px] text-slate-400 block mb-1">Layer Type</label>
+                <select id="layerTypeSelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white font-semibold">
+                  <option value="OFF">OFF</option>
+                  <option value="MIX">MIX</option>
+                  <option value="SWITCH">SWITCH</option>
+                  <option value="FADE">FADE</option>
+                  <option value="XFADE">XFADE</option>
+                </select>
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400 block mb-1">Mute Group</label>
+                <select id="muteGroupSelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
+                  <option value="0">OFF</option>
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                  <option value="6">6</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span class="text-slate-400">Layer Point (Velocity 1–127)</span>
+                <span id="layerPointVal" class="font-mono text-cyan-300 font-bold">64</span>
+              </div>
+              <input id="layerPointSlider" type="range" min="1" max="127" value="64" class="w-full" />
+            </div>
+
+            <!-- Visual Velocity Curve Diagram -->
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+              <svg id="layerCurveSvg" viewBox="0 0 220 64" class="w-full h-16">
+                <line x1="10" y1="54" x2="210" y2="54" stroke="#334155" stroke-width="1"/>
+                <line x1="10" y1="10" x2="10" y2="54" stroke="#334155" stroke-width="1"/>
+                <path id="curvePathA" fill="none" stroke="#22d3ee" stroke-width="2.5"/>
+                <path id="curvePathB" fill="none" stroke="#f59e0b" stroke-width="2.5"/>
+                <line id="curvePointLine" x1="110" y1="8" x2="110" y2="56" stroke="#94a3b8" stroke-dasharray="3,2" stroke-width="1"/>
+              </svg>
+              <div class="flex justify-between text-[9px] text-slate-400 px-1">
+                <span class="text-cyan-400">― Inst A</span>
+                <span class="text-amber-400">― Inst B</span>
+                <span>Vel 1 → 127</span>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-xs text-slate-400">Dynamics (Velocity Sensitivity)</span>
+              <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                <input id="dynamicsToggle" type="checkbox" checked class="accent-cyan-500 w-4 h-4" />
+                <span id="dynamicsLabel" class="text-cyan-300">ON</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: INST - SOUND EDIT -->
+      <div id="tab-edit" class="tab-panel hidden p-5">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <!-- Inst A Parameters -->
+          <div class="bg-[#121419] border border-cyan-500/30 rounded-xl p-4">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-cyan-400 mb-3">INST A — Sound Shaping</h3>
+            <div id="editParamsA" class="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3"></div>
+          </div>
+          <!-- Inst B Parameters -->
+          <div class="bg-[#121419] border border-amber-500/30 rounded-xl p-4">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 mb-3">INST B — Sound Shaping</h3>
+            <div id="editParamsB" class="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: MULTI EDIT MATRIX -->
+      <div id="tab-multi" class="tab-panel hidden p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold text-slate-400 uppercase">Parameter:</span>
+            <select id="multiParamSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white font-semibold">
+              <option value="volume">Volume (0–100)</option>
+              <option value="tuning">Tuning (-2400 to +2400)</option>
+              <option value="muffling">Muffling (0–50)</option>
+              <option value="softAttack">Soft Attack (0–50)</option>
+              <option value="toneColor">Tone Color (-50 to +50)</option>
+              <option value="pitchSweep">Pitch Sweep (-100 to +100)</option>
+              <option value="pan">Pan (-15 to +15)</option>
+              <option value="fxSend">FX Send (0–100)</option>
+              <option value="reverse">Reverse (OFF/ON)</option>
+            </select>
+          </div>
+          <span class="text-xs text-slate-400">Adjust all 8 pads (Inst A &amp; B) simultaneously.</span>
+        </div>
+        <div id="multiEditGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      </div>
+
+      <!-- TAB: AMBIENCE & FX -->
+      <div id="tab-fx" class="tab-panel hidden p-5">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <!-- Ambience -->
+          <div class="bg-[#121419] border border-slate-700/60 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold uppercase text-cyan-400">Ambience</h3>
+              <label class="inline-flex items-center gap-2 text-xs">
+                <input id="ambSwitch" type="checkbox" checked class="accent-cyan-500" />
+                <span>ON</span>
+              </label>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-1">Type</label>
+              <select id="ambType" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white">
+                <option value="ROOM">ROOM</option>
+                <option value="HALL">HALL</option>
+                <option value="PLATE">PLATE</option>
+                <option value="STAGE">STAGE</option>
+                <option value="DELAY">DELAY</option>
+              </select>
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span class="text-slate-400">Depth (1–10)</span>
+                <span id="ambDepthVal" class="font-mono text-cyan-300">4</span>
+              </div>
+              <input id="ambDepth" type="range" min="1" max="10" value="4" class="w-full" />
+            </div>
+          </div>
+
+          <!-- 3-Band EQ & Limiter -->
+          <div class="bg-[#121419] border border-slate-700/60 rounded-xl p-4 space-y-3">
+            <h3 class="text-xs font-bold uppercase text-cyan-400">Master EQ &amp; Limiter</h3>
+            <div>
+              <div class="flex justify-between text-[11px]"><span class="text-slate-400">Low (-12 to +6 dB)</span><span id="eqLowVal" class="font-mono text-cyan-300">0 dB</span></div>
+              <input id="eqLow" type="range" min="-12" max="6" value="0" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px]"><span class="text-slate-400">Mid (-12 to +6 dB)</span><span id="eqMidVal" class="font-mono text-cyan-300">0 dB</span></div>
+              <input id="eqMid" type="range" min="-12" max="6" value="0" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px]"><span class="text-slate-400">High (-12 to +6 dB)</span><span id="eqHighVal" class="font-mono text-cyan-300">0 dB</span></div>
+              <input id="eqHigh" type="range" min="-12" max="6" value="0" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px]"><span class="text-slate-400">Limiter Threshold</span><span id="limiterVal" class="font-mono text-cyan-300">0 dB</span></div>
+              <input id="limiterThresh" type="range" min="-12" max="0" value="0" class="w-full" />
+            </div>
+          </div>
+
+          <!-- Multi-FX -->
+          <div class="bg-[#121419] border border-slate-700/60 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold uppercase text-amber-400">Multi-FX</h3>
+              <label class="inline-flex items-center gap-2 text-xs">
+                <input id="fxSwitch" type="checkbox" checked class="accent-amber-500" />
+                <span>ON</span>
+              </label>
+            </div>
+            <select id="fxType" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white">
+              <option value="OFF">01: OFF / BYPASS</option>
+              <option value="TAPE ECHO">02: TAPE ECHO</option>
+              <option value="CHORUS">03: CHORUS</option>
+              <option value="FLANGER">04: FLANGER</option>
+              <option value="OVERDRIVE">05: OVERDRIVE</option>
+              <option value="LO-FI">06: LO-FI</option>
+            </select>
+            <div>
+              <div class="flex justify-between text-[11px]"><span class="text-slate-400">FX Ctrl 1 (Time/Rate)</span><span id="fxC1Val" class="font-mono text-amber-300">40</span></div>
+              <input id="fxC1" type="range" min="0" max="100" value="40" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px]"><span class="text-slate-400">FX Ctrl 2 (Feedback/Depth)</span><span id="fxC2Val" class="font-mono text-amber-300">35</span></div>
+              <input id="fxC2" type="range" min="0" max="100" value="35" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px]"><span class="text-slate-400">FX Ctrl 3 (Level)</span><span id="fxC3Val" class="font-mono text-amber-300">50</span></div>
+              <input id="fxC3" type="range" min="0" max="100" value="50" class="w-full" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 3. HARDWARE PATCH SHEET MODAL -->
+  <div id="patchSheetModal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div id="patchSheetContent" class="bg-[#15181e] border border-slate-600 rounded-2xl w-full max-w-6xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="no-print flex items-center justify-between px-5 py-3.5 border-b border-slate-700 bg-[#111318]">
+        <div>
+          <h2 class="text-base font-bold text-white"><i class="fa-solid fa-table-list text-amber-400 mr-2"></i>SPD-30 Hardware Patch Sheet</h2>
+          <p class="text-xs text-slate-400">Reference sheet for manually programming your physical Roland OCTAPAD SPD-30.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="copyPatchSheetBtn" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold px-3 py-1.5 rounded-lg text-white"><i class="fa-regular fa-copy mr-1"></i>Copy Text</button>
+          <button onclick="window.print()" class="bg-amber-600 hover:bg-amber-500 text-xs font-semibold px-3 py-1.5 rounded-lg text-white"><i class="fa-solid fa-print mr-1"></i>Print</button>
+          <button id="closePatchSheetBtn" class="bg-slate-800 hover:bg-red-600 text-xs font-semibold px-3 py-1.5 rounded-lg text-white"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>
+      <div id="patchSheetBody" class="p-5 overflow-auto text-xs space-y-4">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ---------------------------------------------------------------------------
+  // 1. CONSTANTS & BUILT-IN SOUND BANK FALLBACK
+  // ---------------------------------------------------------------------------
+  const GROUPS = ['KIK','SNR','HH','TOM','CYM','RD','PC1','PC2','PC3','PC4','MEL','SFX'];
+  const KEY_MAP = { q:0, w:1, e:2, r:3, a:4, s:5, d:6, f:7 };
+  const KEY_LABELS = ['Q','W','E','R','A','S','D','F'];
+
+  const DEFAULT_INST_BANK = {
+    KIK: ['001: Dry Kick', '002: Punch Kick', '003: 808 Kick', '004: Tight Kick'],
+    SNR: ['001: Studio Snare', '002: Crisp Snare', '003: Rimshot', '004: Clap Snare'],
+    HH:  ['001: Closed HH', '002: Open HH', '003: Pedal HH', '004: Tight HH'],
+    TOM: ['001: High Tom', '002: Mid Tom', '003: Floor Tom', '004: Synth Tom'],
+    CYM: ['001: Crash 1', '002: Crash 2', '003: Splash', '004: China'],
+    RD:  ['001: Ride Bow', '002: Ride Bell', '003: Jazz Ride'],
+    PC1: ['001: Cowbell', '002: Tambourine', '003: Shaker', '004: Clave'],
+    PC2: ['001: Conga Hi', '002: Conga Lo', '003: Bongo Hi', '004: Timbale'],
+    PC3: ['001: Djembe', '002: Tabla', '003: Woodblock'],
+    PC4: ['001: Triangle', '002: Vibraslap', '003: Agogo'],
+    MEL: ['001: Steel Drum', '002: Marimba', '003: Kalimb'],
+    SFX: ['001: Laser Zap', '002: Noise Hit', '003: Sub Drop']
+  };
+
+  // Populated when user loads a ZIP file
+  const zipSoundEntries = {}; // { group: [{ name, file }] }
+  const decodedBuffers = {};  // { "GRP::name": AudioBuffer }
+
+  const DEFAULT_PARAMS = {
+    tuning: 0,      // -2400..2400 step 10
+    coarseTune: 0,  // -2400..2400 step 100
+    muffling: 0,    // 0..50
+    softAttack: 0,  // 0..50
+    toneColor: 0,   // -50..50
+    pitchSweep: 0,  // -100..100
+    volume: 100,    // 0..100
+    pan: 0,         // -15..15
+    reverse: false,
+    fxSend: 0       // 0..100
+  };
+
+  function makeInst(group, sound, overrides = {}) {
+    return { group, sound, ...DEFAULT_PARAMS, ...overrides };
+  }
+
+  function createDefaultPad(index) {
+    const presets = [
+      { a: makeInst('CYM', '001: Crash 1'), b: makeInst('KIK', '001: Dry Kick'), layerType: 'OFF', muteGroup: 0 },
+      { a: makeInst('HH', '002: Open HH'),  b: makeInst('HH', '001: Closed HH'), layerType: 'OFF', muteGroup: 1 },
+      { a: makeInst('TOM', '001: High Tom'), b: makeInst('TOM', '002: Mid Tom'), layerType: 'OFF', muteGroup: 0 },
+      { a: makeInst('RD', '001: Ride Bow'), b: makeInst('RD', '002: Ride Bell'), layerType: 'SWITCH', layerPoint: 95, muteGroup: 0 },
+      { a: makeInst('KIK', '001: Dry Kick'), b: makeInst('KIK', '003: 808 Kick'), layerType: 'MIX', layerPoint: 64, muteGroup: 0 },
+      { a: makeInst('SNR', '001: Studio Snare'), b: makeInst('SNR', '003: Rimshot'), layerType: 'SWITCH', layerPoint: 105, muteGroup: 0 },
+      { a: makeInst('HH', '001: Closed HH'), b: makeInst('PC1', '001: Cowbell'), layerType: 'OFF', muteGroup: 1 },
+      { a: makeInst('TOM', '003: Floor Tom'), b: makeInst('PC2', '002: Conga Lo'), layerType: 'OFF', muteGroup: 0 }
+    ];
+    const p = presets[index];
+    return {
+      instA: p.a,
+      instB: p.b,
+      layerType: p.layerType,
+      layerPoint: p.layerPoint || 64,
+      muteGroup: p.muteGroup || 0,
+      dynamics: true
+    };
+  }
+
+  function createDefaultKit(num) {
+    const names = [
+      'Acoustic Rock', '808 Trap Kit', 'Jazz Trio', 'Electro Pop', 'Percussion Jam',
+      'Studio Funk', 'Metal Double', 'Lo-Fi Chill', 'Latin Fiesta', 'Synthwave'
+    ];
+    return {
+      id: num,
+      name: names[num - 1] || `User Kit ${String(num).padStart(2,'0')}`,
+      volume: 100,
+      tempo: 120,
+      ambience: { on: true, type: 'ROOM', depth: 4 },
+      eq: { low: 0, mid: 0, high: 0, limiter: 0 },
+      fx: { on: true, type: 'TAPE ECHO', c1: 40, c2: 35, c3: 50 },
+      pads: Array.from({ length: 8 }, (_, i) => createDefaultPad(i))
+    };
+  }
+
+  // State
+  let kits = [];
+  let currentKitIdx = 0;
+  let selectedPadIdx = 0;
+  let copiedKit = null;
+  let masterVol = 0.85;
+  let lastVel = new Array(8).fill(0);
+  let activeMuteVoices = {}; // { muteGroup: [stopFn, ...] }
+  let metroTimer = null;
+  let demoTimer = null;
+
+  // Load from localStorage
+  try {
+    const saved = localStorage.getItem('spd30_kits_v1');
+    if (saved) kits = JSON.parse(saved);
+  } catch (e) {}
+  if (!Array.isArray(kits) || kits.length !== 50) {
+    kits = Array.from({ length: 50 }, (_, i) => createDefaultKit(i + 1));
+  }
+
+  function saveState() {
+    try { localStorage.setItem('spd30_kits_v1', JSON.stringify(kits)); } catch (e) {}
+  }
+
+  function getKit() { return kits[currentKitIdx]; }
+  function getPad() { return getKit().pads[selectedPadIdx]; }
+
+  // ---------------------------------------------------------------------------
+  // 2. WEB AUDIO API ENGINE (Samples + Realistic Synth Fallback + FX Bus)
+  // ---------------------------------------------------------------------------
+  let audioCtx = null;
+  let masterGain, eqLowNode, eqMidNode, eqHighNode, limiterNode, reverbNode, reverbGain, fxDelayNode, fxFeedbackNode, fxGainNode;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = masterVol;
+
+      eqLowNode = audioCtx.createBiquadFilter();
+      eqLowNode.type = 'lowshelf'; eqLowNode.frequency.value = 120;
+
+      eqMidNode = audioCtx.createBiquadFilter();
+      eqMidNode.type = 'peaking'; eqMidNode.frequency.value = 1000; eqMidNode.Q.value = 1;
+
+      eqHighNode = audioCtx.createBiquadFilter();
+      eqHighNode.type = 'highshelf'; eqHighNode.frequency.value = 6000;
+
+      limiterNode = audioCtx.createDynamicsCompressor();
+      limiterNode.ratio.value = 12;
+
+      // Simple generated impulse reverb for Ambience
+      reverbNode = audioCtx.createConvolver();
+      reverbNode.buffer = createImpulseBuffer(1.6, 2.5);
+      reverbGain = audioCtx.createGain();
+      reverbGain.gain.value = 0.25;
+
+      // Delay FX Bus
+      fxDelayNode = audioCtx.createDelay(1.0);
+      fxDelayNode.delayTime.value = 0.28;
+      fxFeedbackNode = audioCtx.createGain();
+      fxFeedbackNode.gain.value = 0.35;
+      fxGainNode = audioCtx.createGain();
+      fxGainNode.gain.value = 0.4;
+
+      fxDelayNode.connect(fxFeedbackNode);
+      fxFeedbackNode.connect(fxDelayNode);
+      fxDelayNode.connect(fxGainNode);
+      fxGainNode.connect(eqLowNode);
+
+      reverbNode.connect(reverbGain);
+      reverbGain.connect(eqLowNode);
+
+      eqLowNode.connect(eqMidNode);
+      eqMidNode.connect(eqHighNode);
+      eqHighNode.connect(limiterNode);
+      limiterNode.connect(masterGain);
+      masterGain.connect(audioCtx.destination);
+      updateGlobalAudioNodes();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function createImpulseBuffer(seconds, decay) {
+    const rate = audioCtx.sampleRate;
+    const len = rate * seconds;
+    const buf = audioCtx.createBuffer(2, len, rate);
+    for (let c = 0; c < 2; c++) {
+      const d = buf.getChannelData(c);
+      for (let i = 0; i < len; i++) {
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return buf;
+  }
+
+  function updateGlobalAudioNodes() {
+    if (!audioCtx) return;
+    const kit = getKit();
+    masterGain.gain.value = masterVol * (kit.volume / 100);
+    eqLowNode.gain.value = kit.eq.low;
+    eqMidNode.gain.value = kit.eq.mid;
+    eqHighNode.gain.value = kit.eq.high;
+    limiterNode.threshold.value = kit.eq.limiter;
+    reverbGain.gain.value = kit.ambience.on ? (kit.ambience.depth / 10) * 0.55 : 0;
+    fxDelayNode.delayTime.value = 0.08 + (kit.fx.c1 / 100) * 0.65;
+    fxFeedbackNode.gain.value = (kit.fx.c2 / 100) * 0.72;
+    fxGainNode.gain.value = kit.fx.on && kit.fx.type !== 'OFF' ? (kit.fx.c3 / 100) * 0.8 : 0;
+  }
+
+  function createReversedBuffer(buffer) {
+    const rev = audioCtx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+    for (let c = 0; c < buffer.numberOfChannels; c++) {
+      const src = buffer.getChannelData(c);
+      const dst = rev.getChannelData(c);
+      for (let i = 0; i < src.length; i++) dst[i] = src[src.length - 1 - i];
+    }
+    return rev;
+  }
+
+  async function getZipBuffer(group, soundName) {
+    const key = `${group}::${soundName}`;
+    if (decodedBuffers[key]) return decodedBuffers[key];
+    const entries = zipSoundEntries[group] || [];
+    const match = entries.find(e => e.name === soundName);
+    if (!match) return null;
+    try {
+      const arr = await match.file.async('arraybuffer');
+      const buf = await audioCtx.decodeAudioData(arr);
+      decodedBuffers[key] = buf;
+      return buf;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function playSynthInst(inst, gainVal, muteGroup) {
+    const now = audioCtx.currentTime;
+    const out = audioCtx.createGain();
+    const pan = audioCtx.createStereoPanner();
+    const tone = audioCtx.createBiquadFilter();
+
+    pan.pan.value = inst.pan / 15;
+    if (inst.toneColor < 0) {
+      tone.type = 'lowpass';
+      tone.frequency.value = 18000 * Math.pow(0.05, Math.abs(inst.toneColor) / 50);
+    } else if (inst.toneColor > 0) {
+      tone.type = 'highpass';
+      tone.frequency.value = 20 + (inst.toneColor / 50) * 1400;
+    } else {
+      tone.type = 'allpass';
+    }
+
+    const attack = 0.002 + (inst.softAttack / 50) * 0.18;
+    const muffleScale = 1 - (inst.muffling / 50) * 0.78;
+    const pitchMult = Math.pow(2, (inst.tuning + inst.coarseTune) / 1200);
+    const sweepCents = inst.pitchSweep * 12;
+
+    out.connect(tone);
+    tone.connect(pan);
+    pan.connect(eqLowNode);
+    if (getKit().ambience.on) pan.connect(reverbNode);
+    if (inst.fxSend > 0 && getKit().fx.on) {
+      const sendG = audioCtx.createGain();
+      sendG.gain.value = inst.fxSend / 100;
+      pan.connect(sendG);
+      sendG.connect(fxDelayNode);
+    }
+
+    let stopNodes = [];
+    const g = inst.group;
+    const peak = Math.max(0.001, gainVal * (inst.volume / 100));
+
+    if (g === 'KIK') {
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(145 * pitchMult, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(28, 42 * pitchMult), now + 0.16 * muffleScale);
+      out.gain.setValueAtTime(0.001, now);
+      out.gain.linearRampToValueAtTime(peak * 1.1, now + attack);
+      out.gain.exponentialRampToValueAtTime(0.001, now + 0.35 * muffleScale);
+      osc.connect(out); osc.start(now); osc.stop(now + 0.4 * muffleScale);
+      stopNodes.push(osc);
+    } else if (g === 'SNR' || g === 'HH' || g === 'CYM' || g === 'RD') {
+      const dur = g === 'CYM' ? 1.1 : g === 'RD' ? 0.65 : g === 'HH' ? (inst.sound.includes('Open') ? 0.45 : 0.08) : 0.22;
+      const bufSize = Math.floor(audioCtx.sampleRate * dur * muffleScale);
+      const nBuf = audioCtx.createBuffer(1, Math.max(256, bufSize), audioCtx.sampleRate);
+      const data = nBuf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      const src = audioCtx.createBufferSource();
+      src.buffer = inst.reverse ? createReversedBuffer(nBuf) : nBuf;
+      const filt = audioCtx.createBiquadFilter();
+      filt.type = g === 'SNR' ? 'bandpass' : 'highpass';
+      filt.frequency.value = (g === 'SNR' ? 1800 : 5200) * pitchMult;
+      src.connect(filt); filt.connect(out);
+      out.gain.setValueAtTime(0.001, now);
+      out.gain.linearRampToValueAtTime(peak * (g === 'SNR' ? 0.7 : 0.45), now + attack);
+      out.gain.exponentialRampToValueAtTime(0.001, now + dur * muffleScale);
+      src.start(now);
+      stopNodes.push(src);
+
+      if (g === 'SNR') {
+        const body = audioCtx.createOscillator();
+        body.frequency.setValueAtTime(190 * pitchMult, now);
+        body.frequency.exponentialRampToValueAtTime(110 * pitchMult, now + 0.12);
+        const bg = audioCtx.createGain();
+        bg.gain.setValueAtTime(peak * 0.45, now);
+        bg.gain.exponentialRampToValueAtTime(0.001, now + 0.14 * muffleScale);
+        body.connect(bg); bg.connect(out);
+        body.start(now); body.stop(now + 0.15);
+        stopNodes.push(body);
+      }
+    } else {
+      // TOM, PC1-4, MEL, SFX
+      const baseFreq = g === 'TOM' ? (inst.sound.includes('High') ? 210 : inst.sound.includes('Mid') ? 155 : 105)
+        : g === 'PC1' ? 560 : g === 'MEL' ? 440 : g === 'SFX' ? 780 : 280;
+      const osc = audioCtx.createOscillator();
+      osc.type = (g === 'PC1' || g === 'SFX') ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(baseFreq * pitchMult, now);
+      if (sweepCents !== 0) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, baseFreq * pitchMult * Math.pow(2, sweepCents / 1200)), now + 0.18);
+      } else {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, baseFreq * pitchMult * 0.65), now + 0.25 * muffleScale);
+      }
+      out.gain.setValueAtTime(0.001, now);
+      out.gain.linearRampToValueAtTime(peak * 0.75, now + attack);
+      out.gain.exponentialRampToValueAtTime(0.001, now + 0.32 * muffleScale);
+      osc.connect(out); osc.start(now); osc.stop(now + 0.35 * muffleScale);
+      stopNodes.push(osc);
+    }
+
+    if (muteGroup > 0) {
+      if (!activeMuteVoices[muteGroup]) activeMuteVoices[muteGroup] = [];
+      activeMuteVoices[muteGroup].push(() => {
+        try { out.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.015); } catch (e) {}
+      });
+    }
+  }
+
+  async function playInst(inst, gainVal, muteGroup) {
+    ensureAudio();
+    const buf = await getZipBuffer(inst.group, inst.sound);
+    if (!buf) {
+      playSynthInst(inst, gainVal, muteGroup);
+      return;
+    }
+    const now = audioCtx.currentTime;
+    const src = audioCtx.createBufferSource();
+    src.buffer = inst.reverse ? createReversedBuffer(buf) : buf;
+    src.detune.value = inst.tuning + inst.coarseTune;
+
+    const gain = audioCtx.createGain();
+    const attack = 0.001 + (inst.softAttack / 50) * 0.2;
+    const decay = Math.max(0.05, buf.duration * (1 - (inst.muffling / 50) * 0.8));
+    const peak = Math.max(0.001, gainVal * (inst.volume / 100));
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + attack);
+    gain.gain.setValueAtTime(peak, now + Math.max(attack, decay * 0.65));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + decay);
+
+    const tone = audioCtx.createBiquadFilter();
+    if (inst.toneColor < 0) {
+      tone.type = 'lowpass';
+      tone.frequency.value = 18000 * Math.pow(0.05, Math.abs(inst.toneColor) / 50);
+    } else if (inst.toneColor > 0) {
+      tone.type = 'highpass';
+      tone.frequency.value = 20 + (inst.toneColor / 50) * 1400;
+    } else {
+      tone.type = 'allpass';
+    }
+
+    const pan = audioCtx.createStereoPanner();
+    pan.pan.value = inst.pan / 15;
+
+    src.connect(tone);
+    tone.connect(gain);
+    gain.connect(pan);
+    pan.connect(eqLowNode);
+    if (getKit().ambience.on) pan.connect(reverbNode);
+    if (inst.fxSend > 0 && getKit().fx.on) {
+      const sendG = audioCtx.createGain();
+      sendG.gain.value = inst.fxSend / 100;
+      pan.connect(sendG);
+      sendG.connect(fxDelayNode);
+    }
+    src.start(now);
+
+    if (muteGroup > 0) {
+      if (!activeMuteVoices[muteGroup]) activeMuteVoices[muteGroup] = [];
+      activeMuteVoices[muteGroup].push(() => {
+        try { gain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.015); } catch (e) {}
+      });
+    }
+  }
+
+  function triggerPad(padIdx, velocity = 110) {
+    const kit = getKit();
+    const pad = kit.pads[padIdx];
+    const effVel = pad.dynamics ? Math.max(1, Math.min(127, Math.round(velocity))) : 115;
+    const baseGain = effVel / 127;
+
+    // Handle Mute Group choking
+    if (pad.muteGroup > 0 && activeMuteVoices[pad.muteGroup]) {
+      activeMuteVoices[pad.muteGroup].forEach(fn => fn());
+      activeMuteVoices[pad.muteGroup] = [];
+    }
+
+    // Layering Logic
+    const lt = pad.layerType;
+    const lp = pad.layerPoint;
+    if (lt === 'OFF') {
+      playInst(pad.instA, baseGain, pad.muteGroup);
+    } else if (lt === 'MIX') {
+      playInst(pad.instA, baseGain, pad.muteGroup);
+      playInst(pad.instB, baseGain, pad.muteGroup);
+    } else if (lt === 'SWITCH') {
+      if (effVel < lp) playInst(pad.instA, baseGain, pad.muteGroup);
+      else playInst(pad.instB, baseGain, pad.muteGroup);
+    } else if (lt === 'FADE') {
+      playInst(pad.instA, baseGain, pad.muteGroup);
+      if (effVel >= lp) {
+        const bFactor = (effVel - lp) / Math.max(1, 127 - lp);
+        playInst(pad.instB, baseGain * bFactor, pad.muteGroup);
+      }
+    } else if (lt === 'XFADE') {
+      const ratio = effVel / 127;
+      playInst(pad.instA, baseGain * (1 - ratio * 0.85), pad.muteGroup);
+      playInst(pad.instB, baseGain * ratio, pad.muteGroup);
+    }
+
+    // Visual feedback
+    lastVel[padIdx] = effVel;
+    const el = document.querySelector(`[data-pad-idx="${padIdx}"]`);
+    if (el) {
+      el.classList.remove('hit', 'hit-hard');
+      void el.offsetWidth;
+      el.classList.add(effVel >= 100 ? 'hit-hard' : 'hit');
+      const meter = el.querySelector('.vel-meter-bar');
+      if (meter) meter.style.width = `${Math.round((effVel / 127) * 100)}%`;
+      setTimeout(() => el.classList.remove('hit', 'hit-hard'), 140);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. UI RENDERING
+  // ---------------------------------------------------------------------------
+  function getSoundsForGroup(grp) {
+    if (zipSoundEntries[grp] && zipSoundEntries[grp].length > 0) {
+      return zipSoundEntries[grp].map(e => e.name);
+    }
+    return DEFAULT_INST_BANK[grp] || ['001: Default'];
+  }
+
+  function renderPads() {
+    const grid = document.getElementById('padGrid');
+    const kit = getKit();
+    grid.innerHTML = kit.pads.map((pad, i) => `
+      <div data-pad-idx="${i}" class="spd-pad ${i === selectedPadIdx ? 'selected' : ''} rounded-xl p-3 h-36 sm:h-40 flex flex-col justify-between cursor-pointer select-none">
+        <div class="led-strip w-full"></div>
+        <div class="flex flex-col items-center justify-center text-center pointer-events-none my-auto">
+          <div class="text-[10px] font-bold tracking-wider text-slate-400">PAD ${i + 1} <span class="text-slate-500">(${KEY_LABELS[i]})</span></div>
+          <div class="text-xs sm:text-sm font-extrabold text-white mt-0.5 truncate max-w-full">${pad.instA.group}</div>
+          <div class="text-[10px] text-cyan-300 truncate max-w-full">${pad.instA.sound.replace(/^\d+:\s*/, '')}</div>
+          ${pad.layerType !== 'OFF' ? `<div class="mt-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">${pad.layerType}: ${pad.instB.group}</div>` : ''}
+        </div>
+        <div class="space-y-1.5 pointer-events-none">
+          <div class="w-full h-1 bg-slate-900 rounded-full overflow-hidden">
+            <div class="vel-meter-bar h-full bg-gradient-to-r from-cyan-400 via-amber-400 to-red-500 transition-all duration-100" style="width:${Math.round((lastVel[i]/127)*100)}%"></div>
+          </div>
+          <div class="led-strip w-full"></div>
+        </div>
+      </div>
+    `).join('');
+
+    grid.querySelectorAll('.spd-pad').forEach(el => {
+      el.addEventListener('pointerdown', (e) => {
+        const idx = Number(el.dataset.padIdx);
+        const rect = el.getBoundingClientRect();
+        const relY = Math.max(0.15, Math.min(1, (e.clientY - rect.top) / rect.height));
+        const vel = Math.round(relY * 127);
+        selectedPadIdx = idx;
+        renderAll();
+        triggerPad(idx, vel);
+      });
+    });
+  }
+
+  function renderLcd() {
+    const kit = getKit();
+    document.getElementById('lcdKitNum').textContent = String(kit.id).padStart(2, '0');
+    document.getElementById('lcdKitName').textContent = kit.name;
+    document.getElementById('lcdTempo').textContent = `♩=${kit.tempo}`;
+    document.getElementById('lcdFx').textContent = `FX:${kit.fx.on ? kit.fx.type.slice(0,4) : 'OFF'}`;
+    document.getElementById('lcdAmb').textContent = `AMB:${kit.ambience.on ? kit.ambience.type.slice(0,2) : 'OF'}`;
+
+    document.getElementById('lcdPadMap').innerHTML = kit.pads.map((p, i) => `
+      <div class="border border-[#1a2618]/60 rounded px-1 py-0.5 flex flex-col justify-center overflow-hidden ${i === selectedPadIdx ? 'bg-[#1a2618] text-[#a6bfa2]' : ''}">
+        <span class="text-[8px] font-bold opacity-75">${i+1}:${p.instA.group}</span>
+        <span class="text-[8px] truncate">${p.instA.sound.replace(/^\d+:\s*/, '').slice(0,6)}</span>
+      </div>
+    `).join('');
+  }
+
+  function renderKitTab() {
+    const kit = getKit();
+    const sel = document.getElementById('kitSelect');
+    if (sel.options.length === 0) {
+      sel.innerHTML = kits.map((k, i) => `<option value="${i}">${String(k.id).padStart(2,'0')} — ${k.name}</option>`).join('');
+    }
+    sel.value = String(currentKitIdx);
+    document.getElementById('kitNameInput').value = kit.name;
+    document.getElementById('kitVolSlider').value = kit.volume;
+    document.getElementById('kitVolVal').textContent = kit.volume;
+    document.getElementById('kitTempoSlider').value = kit.tempo;
+    document.getElementById('kitTempoVal').textContent = kit.tempo;
+  }
+
+  function renderInstTab() {
+    const pad = getPad();
+    document.getElementById('selectedPadBadge').textContent = `PAD ${selectedPadIdx + 1}`;
+
+    ['A', 'B'].forEach(slot => {
+      const inst = pad['inst' + slot];
+      const gSel = document.getElementById(`inst${slot}Group`);
+      const sSel = document.getElementById(`inst${slot}Sound`);
+      gSel.innerHTML = GROUPS.map(g => `<option value="${g}">${g}</option>`).join('');
+      gSel.value = inst.group;
+      const list = getSoundsForGroup(inst.group);
+      sSel.innerHTML = list.map(s => `<option value="${s}">${s}</option>`).join('');
+      if (!list.includes(inst.sound)) inst.sound = list[0];
+      sSel.value = inst.sound;
+    });
+
+    document.getElementById('layerTypeSelect').value = pad.layerType;
+    document.getElementById('layerPointSlider').value = pad.layerPoint;
+    document.getElementById('layerPointVal').textContent = pad.layerPoint;
+    document.getElementById('muteGroupSelect').value = String(pad.muteGroup);
+    document.getElementById('dynamicsToggle').checked = pad.dynamics;
+    document.getElementById('dynamicsLabel').textContent = pad.dynamics ? 'ON' : 'OFF';
+    renderLayerCurve();
+  }
+
+  function renderLayerCurve() {
+    const pad = getPad();
+    const lp = pad.layerPoint;
+    const xPt = 10 + (lp / 127) * 200;
+    document.getElementById('curvePointLine').setAttribute('x1', xPt);
+    document.getElementById('curvePointLine').setAttribute('x2', xPt);
+    const pA = document.getElementById('curvePathA');
+    const pB = document.getElementById('curvePathB');
+    const lt = pad.layerType;
+    if (lt === 'OFF') {
+      pA.setAttribute('d', 'M 10 54 L 210 10'); pB.setAttribute('d', '');
+    } else if (lt === 'MIX') {
+      pA.setAttribute('d', 'M 10 54 L 210 10'); pB.setAttribute('d', 'M 10 50 L 210 14');
+    } else if (lt === 'SWITCH') {
+      pA.setAttribute('d', `M 10 54 L ${xPt} 12 L ${xPt} 54`);
+      pB.setAttribute('d', `M ${xPt} 54 L ${xPt} 12 L 210 10`);
+    } else if (lt === 'FADE') {
+      pA.setAttribute('d', 'M 10 54 L 210 10');
+      pB.setAttribute('d', `M ${xPt} 54 L 210 10`);
+    } else if (lt === 'XFADE') {
+      pA.setAttribute('d', 'M 10 12 L 210 54');
+      pB.setAttribute('d', 'M 10 54 L 210 12');
+    }
+  }
+
+  const PARAM_DEFS = [
+    { key: 'tuning', label: 'Tuning (cents)', min: -2400, max: 2400, step: 10 },
+    { key: 'coarseTune', label: 'Coarse Tune', min: -2400, max: 2400, step: 100 },
+    { key: 'muffling', label: 'Muffling', min: 0, max: 50, step: 1 },
+    { key: 'softAttack', label: 'Soft Attack', min: 0, max: 50, step: 1 },
+    { key: 'toneColor', label: 'Tone Color', min: -50, max: 50, step: 1 },
+    { key: 'pitchSweep', label: 'Pitch Sweep', min: -100, max: 100, step: 1 },
+    { key: 'volume', label: 'Volume', min: 0, max: 100, step: 1 },
+    { key: 'pan', label: 'Pan (L15–R15)', min: -15, max: 15, step: 1 },
+    { key: 'fxSend', label: 'FX Send', min: 0, max: 100, step: 1 }
+  ];
+
+  function renderEditTab() {
+    const pad = getPad();
+    ['A', 'B'].forEach(slot => {
+      const inst = pad['inst' + slot];
+      const container = document.getElementById(`editParams${slot}`);
+      container.innerHTML = PARAM_DEFS.map(p => `
+        <div>
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="text-slate-400">${p.label}</span>
+            <span id="val_${slot}_${p.key}" class="font-mono ${slot === 'A' ? 'text-cyan-300' : 'text-amber-300'}">${inst[p.key]}</span>
+          </div>
+          <input data-slot="${slot}" data-param="${p.key}" type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${inst[p.key]}" class="edit-slider w-full" />
+        </div>
+      `).join('') + `
+        <div class="flex items-center justify-between pt-2">
+          <span class="text-[11px] text-slate-400">Reverse Playback</span>
+          <label class="inline-flex items-center gap-2 text-xs">
+            <input data-slot="${slot}" type="checkbox" class="edit-rev accent-cyan-500" ${inst.reverse ? 'checked' : ''} />
+            <span>${inst.reverse ? 'ON' : 'OFF'}</span>
+          </label>
+        </div>
+      `;
+    });
+
+    document.querySelectorAll('.edit-slider').forEach(s => {
+      s.addEventListener('input', () => {
+        const val = Number(s.value);
+        pad['inst' + s.dataset.slot][s.dataset.param] = val;
+        document.getElementById(`val_${s.dataset.slot}_${s.dataset.param}`).textContent = val;
+        saveState();
+      });
+    });
+    document.querySelectorAll('.edit-rev').forEach(c => {
+      c.addEventListener('change', () => {
+        pad['inst' + c.dataset.slot].reverse = c.checked;
+        saveState();
+        renderEditTab();
+      });
+    });
+  }
+
+  function renderMultiEditTab() {
+    const param = document.getElementById('multiParamSelect').value;
+    const def = PARAM_DEFS.find(p => p.key === param);
+    const grid = document.getElementById('multiEditGrid');
+    grid.innerHTML = getKit().pads.map((pad, i) => `
+      <div class="bg-[#121419] border border-slate-700/70 rounded-xl p-3 space-y-2">
+        <div class="flex justify-between items-center text-xs font-bold">
+          <span>PAD ${i + 1}</span>
+          <span class="text-[10px] text-slate-400">${pad.instA.group} / ${pad.instB.group}</span>
+        </div>
+        ${param === 'reverse' ? `
+          <div class="flex justify-between text-xs"><span class="text-cyan-400">Inst A</span><input data-p="${i}" data-s="A" type="checkbox" class="multi-rev" ${pad.instA.reverse ? 'checked' : ''}/></div>
+          <div class="flex justify-between text-xs"><span class="text-amber-400">Inst B</span><input data-p="${i}" data-s="B" type="checkbox" class="multi-rev" ${pad.instB.reverse ? 'checked' : ''}/></div>
+        ` : `
+          <div>
+            <div class="flex justify-between text-[10px]"><span class="text-cyan-400">A</span><span id="mv_${i}_A" class="font-mono">${pad.instA[param]}</span></div>
+            <input data-p="${i}" data-s="A" type="range" min="${def.min}" max="${def.max}" step="${def.step}" value="${pad.instA[param]}" class="multi-slider w-full"/>
+          </div>
+          <div>
+            <div class="flex justify-between text-[10px]"><span class="text-amber-400">B</span><span id="mv_${i}_B" class="font-mono">${pad.instB[param]}</span></div>
+            <input data-p="${i}" data-s="B" type="range" min="${def.min}" max="${def.max}" step="${def.step}" value="${pad.instB[param]}" class="multi-slider w-full"/>
+          </div>
+        `}
+      </div>
+    `).join('');
+
+    grid.querySelectorAll('.multi-slider').forEach(s => {
+      s.addEventListener('input', () => {
+        const val = Number(s.value);
+        getKit().pads[Number(s.dataset.p)]['inst' + s.dataset.s][param] = val;
+        document.getElementById(`mv_${s.dataset.p}_${s.dataset.s}`).textContent = val;
+        saveState();
+      });
+    });
+    grid.querySelectorAll('.multi-rev').forEach(c => {
+      c.addEventListener('change', () => {
+        getKit().pads[Number(c.dataset.p)]['inst' + c.dataset.s].reverse = c.checked;
+        saveState();
+      });
+    });
+  }
+
+  function renderFxTab() {
+    const kit = getKit();
+    document.getElementById('ambSwitch').checked = kit.ambience.on;
+    document.getElementById('ambType').value = kit.ambience.type;
+    document.getElementById('ambDepth').value = kit.ambience.depth;
+    document.getElementById('ambDepthVal').textContent = kit.ambience.depth;
+    document.getElementById('eqLow').value = kit.eq.low;
+    document.getElementById('eqLowVal').textContent = `${kit.eq.low} dB`;
+    document.getElementById('eqMid').value = kit.eq.mid;
+    document.getElementById('eqMidVal').textContent = `${kit.eq.mid} dB`;
+    document.getElementById('eqHigh').value = kit.eq.high;
+    document.getElementById('eqHighVal').textContent = `${kit.eq.high} dB`;
+    document.getElementById('limiterThresh').value = kit.eq.limiter;
+    document.getElementById('limiterVal').textContent = `${kit.eq.limiter} dB`;
+    document.getElementById('fxSwitch').checked = kit.fx.on;
+    document.getElementById('fxType').value = kit.fx.type;
+    document.getElementById('fxC1').value = kit.fx.c1;
+    document.getElementById('fxC1Val').textContent = kit.fx.c1;
+    document.getElementById('fxC2').value = kit.fx.c2;
+    document.getElementById('fxC2Val').textContent = kit.fx.c2;
+    document.getElementById('fxC3').value = kit.fx.c3;
+    document.getElementById('fxC3Val').textContent = kit.fx.c3;
+  }
+
+  function renderAll() {
+    renderPads();
+    renderLcd();
+    renderKitTab();
+    renderInstTab();
+    renderEditTab();
+    renderMultiEditTab();
+    renderFxTab();
+    updateGlobalAudioNodes();
+  }
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(t._tid);
+    t._tid = setTimeout(() => t.classList.add('hidden'), 2800);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. EVENT LISTENERS & NAVIGATION
+  // ---------------------------------------------------------------------------
+  function switchTab(tabName) {
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+    document.querySelectorAll('.editor-tab').forEach(btn => {
+      const active = btn.dataset.tab === tabName;
+      btn.className = `editor-tab px-3 py-1.5 rounded-lg text-xs font-semibold transition ${active ? 'bg-cyan-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`;
+    });
+    document.querySelectorAll('.hw-fn-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    });
+  }
+  document.querySelectorAll('[data-tab]').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+
+  // Kit Controls
+  document.getElementById('prevKitBtn').addEventListener('click', () => { currentKitIdx = (currentKitIdx + 49) % 50; renderAll(); });
+  document.getElementById('nextKitBtn').addEventListener('click', () => { currentKitIdx = (currentKitIdx + 1) % 50; renderAll(); });
+  document.getElementById('kitSelect').addEventListener('change', (e) => { currentKitIdx = Number(e.target.value); renderAll(); });
+  document.getElementById('kitNameInput').addEventListener('input', (e) => { getKit().name = e.target.value; renderLcd(); saveState(); });
+  document.getElementById('kitVolSlider').addEventListener('input', (e) => { getKit().volume = Number(e.target.value); document.getElementById('kitVolVal').textContent = e.target.value; updateGlobalAudioNodes(); saveState(); });
+  document.getElementById('kitTempoSlider').addEventListener('input', (e) => { getKit().tempo = Number(e.target.value); document.getElementById('kitTempoVal').textContent = e.target.value; renderLcd(); saveState(); });
+  document.getElementById('copyKitBtn').addEventListener('click', () => { copiedKit = JSON.parse(JSON.stringify(getKit())); showToast('Kit copied to clipboard buffer.'); });
+  document.getElementById('pasteKitBtn').addEventListener('click', () => {
+    if (!copiedKit) return showToast('Copy a kit first.');
+    kits[currentKitIdx] = { ...JSON.parse(JSON.stringify(copiedKit)), id: currentKitIdx + 1 };
+    saveState(); renderAll(); showToast('Kit pasted!');
+  });
+  document.getElementById('exchangePadBtn').addEventListener('click', () => {
+    const target = Number(document.getElementById('exchangeTargetPad').value);
+    const pads = getKit().pads;
+    [pads[selectedPadIdx], pads[target]] = [pads[target], pads[selectedPadIdx]];
+    saveState(); renderAll(); showToast(`Swapped Pad ${selectedPadIdx + 1} ↔ Pad ${target + 1}`);
+  });
+  document.getElementById('quickResetBtn').addEventListener('click', () => {
+    getKit().pads[selectedPadIdx] = createDefaultPad(selectedPadIdx);
+    saveState(); renderAll(); showToast(`Pad ${selectedPadIdx + 1} reset to default.`);
+  });
+
+  // Inst Controls
+  ['A', 'B'].forEach(slot => {
+    document.getElementById(`inst${slot}Group`).addEventListener('change', (e) => {
+      const inst = getPad()['inst' + slot];
+      inst.group = e.target.value;
+      inst.sound = getSoundsForGroup(inst.group)[0];
+      saveState(); renderAll();
+    });
+    document.getElementById(`inst${slot}Sound`).addEventListener('change', (e) => {
+      getPad()['inst' + slot].sound = e.target.value;
+      saveState(); renderPads(); renderLcd();
+    });
+    document.getElementById(`previewInst${slot}Btn`).addEventListener('click', () => playInst(getPad()['inst' + slot], 0.9, 0));
+  });
+
+  document.getElementById('layerTypeSelect').addEventListener('change', (e) => { getPad().layerType = e.target.value; renderLayerCurve(); renderPads(); saveState(); });
+  document.getElementById('layerPointSlider').addEventListener('input', (e) => { getPad().layerPoint = Number(e.target.value); document.getElementById('layerPointVal').textContent = e.target.value; renderLayerCurve(); saveState(); });
+  document.getElementById('muteGroupSelect').addEventListener('change', (e) => { getPad().muteGroup = Number(e.target.value); saveState(); });
+  document.getElementById('dynamicsToggle').addEventListener('change', (e) => { getPad().dynamics = e.target.checked; document.getElementById('dynamicsLabel').textContent = e.target.checked ? 'ON' : 'OFF'; saveState(); });
+  document.getElementById('multiParamSelect').addEventListener('change', renderMultiEditTab);
+
+  // Ambience & FX Controls
+  ['ambSwitch','ambType','ambDepth','eqLow','eqMid','eqHigh','limiterThresh','fxSwitch','fxType','fxC1','fxC2','fxC3'].forEach(id => {
+    document.getElementById(id).addEventListener('input', () => {
+      const k = getKit();
+      k.ambience.on = document.getElementById('ambSwitch').checked;
+      k.ambience.type = document.getElementById('ambType').value;
+      k.ambience.depth = Number(document.getElementById('ambDepth').value);
+      k.eq.low = Number(document.getElementById('eqLow').value);
+      k.eq.mid = Number(document.getElementById('eqMid').value);
+      k.eq.high = Number(document.getElementById('eqHigh').value);
+      k.eq.limiter = Number(document.getElementById('limiterThresh').value);
+      k.fx.on = document.getElementById('fxSwitch').checked;
+      k.fx.type = document.getElementById('fxType').value;
+      k.fx.c1 = Number(document.getElementById('fxC1').value);
+      k.fx.c2 = Number(document.getElementById('fxC2').value);
+      k.fx.c3 = Number(document.getElementById('fxC3').value);
+      renderFxTab(); renderLcd(); updateGlobalAudioNodes(); saveState();
+    });
+  });
+
+  // Keyboard Play
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.repeat) return;
+    const idx = KEY_MAP[e.key.toLowerCase()];
+    if (idx !== undefined) {
+      selectedPadIdx = idx;
+      triggerPad(idx, 108);
+      renderLcd();
+    }
+  });
+
+  // Metronome Click & Demo Test Pattern
+  document.getElementById('metroToggleBtn').addEventListener('click', (e) => {
+    ensureAudio();
+    if (metroTimer) {
+      clearInterval(metroTimer); metroTimer = null;
+      e.currentTarget.classList.remove('active');
+      document.getElementById('metroLed').className = 'w-2.5 h-2.5 rounded-full bg-slate-700 border border-slate-900';
+      return;
+    }
+    e.currentTarget.classList.add('active');
+    let beat = 0;
+    const tick = () => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.frequency.value = beat % 4 === 0 ? 1200 : 880;
+      g.gain.setValueAtTime(0.18, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(); osc.stop(audioCtx.currentTime + 0.06);
+      const led = document.getElementById('metroLed');
+      led.className = `w-2.5 h-2.5 rounded-full ${beat % 4 === 0 ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' : 'bg-emerald-400'}`;
+      beat++;
+    };
+    tick();
+    metroTimer = setInterval(tick, (60 / getKit().tempo) * 1000);
+  });
+
+  document.getElementById('demoPatternBtn').addEventListener('click', (e) => {
+    ensureAudio();
+    if (demoTimer) {
+      clearInterval(demoTimer); demoTimer = null;
+      e.currentTarget.classList.remove('active');
+      return;
+    }
+    e.currentTarget.classList.add('active');
+    let step = 0;
+    const playStep = () => {
+      const s = step % 8;
+      if (s === 0 || s === 3 || s === 4) triggerPad(4, 115); // Kick
+      if (s === 2 || s === 6) triggerPad(5, 110);            // Snare
+      triggerPad(6, s % 2 === 0 ? 95 : 70);                  // Closed HH
+      step++;
+    };
+    playStep();
+    demoTimer = setInterval(playStep, (60 / getKit().tempo) * 500);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 5. ZIP SOUND BANK LOADER (JSZip)
+  // ---------------------------------------------------------------------------
+  document.getElementById('zipFileInput').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    ensureAudio();
+    showToast('Parsing ZIP sound bank...');
+    try {
+      const zip = await JSZip.loadAsync(file);
+      let count = 0;
+      GROUPS.forEach(g => zipSoundEntries[g] = []);
+      zip.forEach((path, entry) => {
+        if (entry.dir || !path.toLowerCase().endsWith('.wav')) return;
+        const parts = path.split('/');
+        const folder = parts.find(p => GROUPS.includes(p.toUpperCase()));
+        if (folder) {
+          const grp = folder.toUpperCase();
+          const name = parts[parts.length - 1].replace(/\.wav$/i, '');
+          zipSoundEntries[grp].push({ name, file: entry });
+          count++;
+        }
+      });
+      document.getElementById('zipBtnLabel').textContent = `Loaded (${count} WAVs)`;
+      document.getElementById('soundBankStatus').innerHTML = `<i class="fa-solid fa-check-circle mr-1 text-emerald-400"></i>${count} WAV samples loaded`;
+      renderAll();
+      showToast(`Successfully indexed ${count} SPD-30 WAV samples!`);
+    } catch (err) {
+      showToast('Failed to read ZIP file. Check file format.');
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 6. WEB MIDI API
+  // ---------------------------------------------------------------------------
+  document.getElementById('midiBtn').addEventListener('click', async () => {
+    if (!navigator.requestMIDIAccess) return showToast('Web MIDI not supported in this browser.');
+    try {
+      const access = await navigator.requestMIDIAccess();
+      let count = 0;
+      access.inputs.forEach(input => {
+        count++;
+        input.onmidimessage = (msg) => {
+          const [status, note, vel] = msg.data;
+          if ((status & 0xf0) === 0x90 && vel > 0) {
+            triggerPad(note % 8, vel);
+          }
+        };
+      });
+      document.getElementById('midiStatusText').textContent = count > 0 ? `MIDI Connected (${count})` : 'No MIDI Device';
+      showToast(count > 0 ? `Connected to ${count} MIDI input(s).` : 'No USB MIDI devices detected.');
+    } catch (e) {
+      showToast('MIDI access denied.');
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 7. HARDWARE PATCH SHEET EXPORTER & JSON IMPORT/EXPORT
+  // ---------------------------------------------------------------------------
+  function buildPatchSheetText(kit) {
+    let lines = [
+      `ROLAND OCTAPAD SPD-30 HARDWARE PATCH SHEET`,
+      `KIT ${String(kit.id).padStart(2,'0')}: ${kit.name}`,
+      `Volume: ${kit.volume} | Tempo: ${kit.tempo} BPM`,
+      `Ambience: ${kit.ambience.on ? 'ON' : 'OFF'} (${kit.ambience.type}, Depth ${kit.ambience.depth})`,
+      `FX: ${kit.fx.on ? 'ON' : 'OFF'} (${kit.fx.type} | C1:${kit.fx.c1} C2:${kit.fx.c2} C3:${kit.fx.c3})`,
+      `EQ: Low ${kit.eq.low}dB | Mid ${kit.eq.mid}dB | High ${kit.eq.high}dB | Limiter ${kit.eq.limiter}dB`,
+      `------------------------------------------------------------------------`
+    ];
+    kit.pads.forEach((p, i) => {
+      const diffs = (inst) => Object.keys(DEFAULT_PARAMS)
+        .filter(k => inst[k] !== DEFAULT_PARAMS[k])
+        .map(k => `${k}:${inst[k]}`).join(', ') || 'Default';
+      lines.push(`PAD ${i+1} | Layer: ${p.layerType} (Pt ${p.layerPoint}) | MuteGrp: ${p.muteGroup || 'OFF'} | Dyn: ${p.dynamics ? 'ON' : 'OFF'}`);
+      lines.push(`   A: [${p.instA.group}] ${p.instA.sound} | Edits: ${diffs(p.instA)}`);
+      lines.push(`   B: [${p.instB.group}] ${p.instB.sound} | Edits: ${diffs(p.instB)}`);
+    });
+    return lines.join('\n');
+  }
+
+  document.getElementById('openPatchSheetBtn').addEventListener('click', () => {
+    const kit = getKit();
+    const diffs = (inst) => Object.keys(DEFAULT_PARAMS)
+      .filter(k => inst[k] !== DEFAULT_PARAMS[k])
+      .map(k => `<span class="inline-block bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 mr-1 mb-1">${k}: <b>${inst[k]}</b></span>`).join('') || '<span class="text-slate-500">All Default</span>';
+
+    document.getElementById('patchSheetBody').innerHTML = `
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#101217] border border-slate-700 rounded-xl p-3">
+        <div><div class="text-slate-400">Kit</div><div class="font-bold text-sm text-white">${String(kit.id).padStart(2,'0')} — ${kit.name}</div></div>
+        <div><div class="text-slate-400">Volume / Tempo</div><div class="font-bold text-cyan-300">${kit.volume} / ${kit.tempo} BPM</div></div>
+        <div><div class="text-slate-400">Ambience</div><div class="font-bold text-emerald-300">${kit.ambience.on ? `${kit.ambience.type} (Depth ${kit.ambience.depth})` : 'OFF'}</div></div>
+        <div><div class="text-slate-400">Multi-FX</div><div class="font-bold text-amber-300">${kit.fx.on ? `${kit.fx.type} (${kit.fx.c1}/${kit.fx.c2}/${kit.fx.c3})` : 'OFF'}</div></div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full border-collapse text-left">
+          <thead>
+            <tr class="border-b border-slate-600 text-slate-400 uppercase text-[10px]">
+              <th class="p-2">Pad</th><th class="p-2">Layer / Point</th><th class="p-2">Mute Grp</th>
+              <th class="p-2">Inst A &amp; Non-Default Params</th><th class="p-2">Inst B &amp; Non-Default Params</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${kit.pads.map((p, i) => `
+              <tr class="border-b border-slate-800 align-top">
+                <td class="p-2 font-bold text-white">PAD ${i+1}</td>
+                <td class="p-2"><span class="font-bold text-amber-300">${p.layerType}</span><div class="text-slate-400">Pt: ${p.layerPoint}</div></td>
+                <td class="p-2">${p.muteGroup === 0 ? 'OFF' : p.muteGroup}</td>
+                <td class="p-2"><div class="font-semibold text-cyan-300 mb-1">[${p.instA.group}] ${p.instA.sound}</div><div>${diffs(p.instA)}</div></td>
+                <td class="p-2"><div class="font-semibold text-amber-300 mb-1">[${p.instB.group}] ${p.instB.sound}</div><div>${diffs(p.instB)}</div></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    document.getElementById('patchSheetModal').classList.remove('hidden');
+  });
+
+  document.getElementById('closePatchSheetBtn').addEventListener('click', () => document.getElementById('patchSheetModal').classList.add('hidden'));
+  document.getElementById('copyPatchSheetBtn').addEventListener('click', () => {
+    const ta = document.createElement('textarea');
+    ta.value = buildPatchSheetText(getKit());
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+    showToast('Patch sheet copied to clipboard!');
+  });
+
+  document.getElementById('exportJsonBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(kits, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'spd30_patches.json';
+    a.click();
+    showToast('Exported spd30_patches.json');
+  });
+  document.getElementById('importJsonInput').addEventListener('change', (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (Array.isArray(parsed) && parsed.length === 50) {
+          kits = parsed; saveState(); renderAll(); showToast('Imported 50 kits!');
+        } else showToast('Invalid JSON format.');
+      } catch (err) { showToast('Failed to parse JSON.'); }
+    };
+    reader.readAsText(f);
+  });
+
+  // Initial Render
+  renderAll();
+})();
+</script>
+</body>
+</html>
